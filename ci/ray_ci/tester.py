@@ -320,8 +320,12 @@ def _get_container(
     privileged: bool = False,
 ) -> TesterContainer:
     shard_count = workers * parallelism_per_worker
-    shard_start = worker_id * parallelism_per_worker
-    shard_end = (worker_id + 1) * parallelism_per_worker
+    # Use round-robin assignment instead of contiguous blocks
+    # to distribute workload evenly across workers when sharding algorithm
+    # fills earlier shards first.
+    # Example:
+    # Worker 0 → [0,8,16], Worker 7 → [7,15,23]
+    shard_ids = [worker_id + j * workers for j in range(parallelism_per_worker)]
     if not build_name:
         build_name = (
             f"{team}build-py{python_version}" if python_version else f"{team}build"
@@ -332,7 +336,7 @@ def _get_container(
             build_name,
             test_envs=test_env,
             shard_count=shard_count,
-            shard_ids=list(range(shard_start, shard_end)),
+            shard_ids=shard_ids,
             gpus=gpus,
             network=network,
             skip_ray_installation=skip_ray_installation,
@@ -349,7 +353,7 @@ def _get_container(
             network=network,
             test_envs=test_env,
             shard_count=shard_count,
-            shard_ids=list(range(shard_start, shard_end)),
+            shard_ids=shard_ids,
             skip_ray_installation=skip_ray_installation,
         )
 
