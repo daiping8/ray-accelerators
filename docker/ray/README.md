@@ -12,7 +12,7 @@ Images are `tagged` with the format `{Ray version}[-{Python version}][-{Platform
 | `x.y.z`                      | A specific Ray release, e.g. 2.9.3 |
 | `nightly`                    | The most recent Ray development build (a recent commit from GitHub `master`) |
 
-The optional `Python version` tag specifies the Python version in the image. All Python versions supported by Ray are available, e.g. `py39`, `py310` and `py311`. If unspecified, the tag points to an image using `Python 3.9`.
+The optional `Python version` tag specifies the Python version in the image. All Python versions supported by Ray are available, e.g. `py310`, `py311`, and `py312`. If unspecified, the tag points to an image using `Python 3.10`.
 
 The optional `Platform` tag specifies the platform where the image is intended for:
 
@@ -36,10 +36,8 @@ Please note that suffixes are only used to specify `aarch64` images. No suffix m
 
 Examples tags:
 - none: equivalent to `latest`
-- `latest`: equivalent to `latest-py39-cpu`, i.e. image for the most recent Ray release
-- `nightly-py39-cpu`
-- `806c18-py39-cu112`
-- `806c18-py39-cu116-aarch64`
+- `latest`: equivalent to `latest-py310-cpu`, i.e. image for the most recent Ray release
+- `nightly-py310-cpu`
 
 ## Roadmap
 
