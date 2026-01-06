@@ -84,14 +84,12 @@ build_wheel_windows() {
 
   local pyversion="${BUILD_ONE_PYTHON_ONLY}"
 
-  conda search python
-
   if [[ "${pyversion}" == "3.10" ]]; then
     local pyfullversion="3.10.19"
   elif [[ "${pyversion}" == "3.11" ]]; then
-    local pyfullversion="3.11.10"
+    local pyfullversion="3.11.14"
   elif [[ "${pyversion}" == "3.12" ]]; then
-    local pyfullversion="3.12.10"
+    local pyfullversion="3.12.12"
   else
     local pyfullversion="${pyversion}"
   fi
@@ -102,7 +100,8 @@ build_wheel_windows() {
   # Start a subshell to prevent PATH and cd from affecting our shell environment
   (
     if ! is_python_version "${pyversion}"; then
-      conda install -y python="${pyfullversion}"
+      conda create -y -n "p${pyversion}" python="${pyfullversion}"
+      conda activate "p${pyversion}"
     fi
     if ! is_python_version "${pyversion}"; then
       echo "Expected pip for Python ${pyversion} but found Python $(get_python_version) with $(pip --version); exiting..." 1>&2
