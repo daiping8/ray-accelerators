@@ -17,18 +17,7 @@ import numpy as np
 import ray
 from ray.data._internal.logical.interfaces import SourceOperator
 from ray.data.block import Block, BlockAccessor, BlockMetadata
-from ray.data.context import (
-    DEFAULT_DATASET_REPR_HEAD_COLUMNS,
-    DEFAULT_DATASET_REPR_HEAD_ROWS,
-    DEFAULT_DATASET_REPR_MAX_BYTES_LENGTH,
-    DEFAULT_DATASET_REPR_MAX_COLLECTION_ITEMS,
-    DEFAULT_DATASET_REPR_MAX_COLUMN_WIDTH,
-    DEFAULT_DATASET_REPR_MAX_COLUMNS,
-    DEFAULT_DATASET_REPR_MAX_ROWS,
-    DEFAULT_DATASET_REPR_MAX_STRING_LENGTH,
-    DEFAULT_DATASET_REPR_MAX_TENSOR_ELEMENTS,
-    DataContext,
-)
+from ray.data.context import DataContext
 from ray.types import ObjectRef
 
 if TYPE_CHECKING:
@@ -36,6 +25,15 @@ if TYPE_CHECKING:
 
 _DATASET_REPR_ELLIPSIS = "…"
 _DATASET_REPR_PREVIEW_MAX_DEPTH = 2
+_DATASET_REPR_MAX_ROWS = 10
+_DATASET_REPR_HEAD_ROWS = 5
+_DATASET_REPR_MAX_COLUMNS = 10
+_DATASET_REPR_HEAD_COLUMNS = 5
+_DATASET_REPR_MAX_COLUMN_WIDTH = 40
+_DATASET_REPR_MAX_STRING_LENGTH = 40
+_DATASET_REPR_MAX_BYTES_LENGTH = 40
+_DATASET_REPR_MAX_COLLECTION_ITEMS = 5
+_DATASET_REPR_MAX_TENSOR_ELEMENTS = 8
 
 __all__ = [
     "_build_dataset_ascii_repr",
@@ -59,43 +57,24 @@ class _DatasetReprConfig:
 def _dataset_repr_config_from_context(
     context: Optional[DataContext],
 ) -> _DatasetReprConfig:
-    def _get_value(name: str, default: int) -> int:
-        if context is None:
-            return default
-        value = getattr(context, name, default)
-        if value is None:
-            return default
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return default
+    """Build repr configuration (uses internal defaults).
 
+    Args:
+        context: Optional DataContext (unused).
+
+    Returns:
+        _DatasetReprConfig: Default repr limits.
+    """
     return _DatasetReprConfig(
-        max_rows=_get_value("dataset_repr_max_rows", DEFAULT_DATASET_REPR_MAX_ROWS),
-        head_rows=_get_value("dataset_repr_head_rows", DEFAULT_DATASET_REPR_HEAD_ROWS),
-        max_columns=_get_value(
-            "dataset_repr_max_columns", DEFAULT_DATASET_REPR_MAX_COLUMNS
-        ),
-        head_columns=_get_value(
-            "dataset_repr_head_columns", DEFAULT_DATASET_REPR_HEAD_COLUMNS
-        ),
-        max_column_width=_get_value(
-            "dataset_repr_max_column_width", DEFAULT_DATASET_REPR_MAX_COLUMN_WIDTH
-        ),
-        max_string_length=_get_value(
-            "dataset_repr_max_string_length", DEFAULT_DATASET_REPR_MAX_STRING_LENGTH
-        ),
-        max_bytes_length=_get_value(
-            "dataset_repr_max_bytes_length", DEFAULT_DATASET_REPR_MAX_BYTES_LENGTH
-        ),
-        max_collection_items=_get_value(
-            "dataset_repr_max_collection_items",
-            DEFAULT_DATASET_REPR_MAX_COLLECTION_ITEMS,
-        ),
-        max_tensor_elements=_get_value(
-            "dataset_repr_max_tensor_elements",
-            DEFAULT_DATASET_REPR_MAX_TENSOR_ELEMENTS,
-        ),
+        max_rows=_DATASET_REPR_MAX_ROWS,
+        head_rows=_DATASET_REPR_HEAD_ROWS,
+        max_columns=_DATASET_REPR_MAX_COLUMNS,
+        head_columns=_DATASET_REPR_HEAD_COLUMNS,
+        max_column_width=_DATASET_REPR_MAX_COLUMN_WIDTH,
+        max_string_length=_DATASET_REPR_MAX_STRING_LENGTH,
+        max_bytes_length=_DATASET_REPR_MAX_BYTES_LENGTH,
+        max_collection_items=_DATASET_REPR_MAX_COLLECTION_ITEMS,
+        max_tensor_elements=_DATASET_REPR_MAX_TENSOR_ELEMENTS,
     )
 
 
@@ -111,6 +90,17 @@ def _prepare_columns_for_repr(
     dtype_strings: List[str],
     config: _DatasetReprConfig,
 ) -> Tuple[List[_ColumnDisplaySpec], bool, int]:
+    """Select visible columns and whether truncation is needed.
+
+    Args:
+        columns: Column names.
+        dtype_strings: Dtype strings aligned with columns.
+        config: Repr configuration.
+
+    Returns:
+        Tuple[List[_ColumnDisplaySpec], bool, int]: Display specs, truncated flag,
+        and count of shown columns.
+    """
     if not columns:
         return [], False, 0
 
@@ -161,6 +151,17 @@ def _build_dataset_ascii_repr(
     is_materialized: bool,
     config: _DatasetReprConfig,
 ) -> str:
+    """Render the dataset as a multi-line tabular string.
+
+    Args:
+        dataset: Dataset to render.
+        schema: Dataset schema.
+        is_materialized: Whether rows can be previewed.
+        config: Repr configuration.
+
+    Returns:
+        str: Formatted repr string.
+    """
     columns = list(schema.names)
     if not columns:
         return dataset._plan.get_plan_as_string(dataset.__class__)
@@ -241,6 +242,14 @@ def _build_dataset_ascii_repr(
 
 
 def _repr_format_dtype(dtype: Any) -> str:
+    """Format a dtype into a compact string for the schema row.
+
+    Args:
+        dtype: Dtype value.
+
+    Returns:
+        str: Dtype string.
+    """
     if hasattr(dtype, "__name__"):
         return dtype.__name__
     return str(dtype)
@@ -251,6 +260,17 @@ def _collect_materialized_rows_for_repr(
     num_rows: Optional[int],
     config: _DatasetReprConfig,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], bool]:
+    """Collect head/tail rows for preview and whether to show a gap row.
+
+    Args:
+        dataset: Dataset to preview.
+        num_rows: Total row count if known.
+        config: Repr configuration.
+
+    Returns:
+        Tuple[List[Dict[str, Any]], List[Dict[str, Any]], bool]: Head rows,
+        tail rows, and gap indicator.
+    """
     block_entries: List[Tuple[ObjectRef, BlockMetadata]] = []
     snapshot = dataset._plan._snapshot_bundle
     if snapshot is not None:
@@ -320,6 +340,15 @@ def _determine_preview_row_targets(
     num_rows: Optional[int],
     config: _DatasetReprConfig,
 ) -> Tuple[int, int]:
+    """Compute how many head and tail rows to preview.
+
+    Args:
+        num_rows: Total row count if known.
+        config: Repr configuration.
+
+    Returns:
+        Tuple[int, int]: Head and tail row counts.
+    """
     max_rows = config.max_rows
     # Respect the overall ``max_rows`` budget first; if ``num_rows`` is known and
     # smaller than the budget we simply show everything. Otherwise we split the
@@ -346,6 +375,16 @@ def _format_rows_for_repr(
     column_names: List[Optional[str]],
     config: _DatasetReprConfig,
 ) -> List[List[str]]:
+    """Format row dicts into string cell rows for table rendering.
+
+    Args:
+        rows: Row dictionaries to format.
+        column_names: Columns to include (None denotes ellipsis column).
+        config: Repr configuration.
+
+    Returns:
+        List[List[str]]: Formatted cell strings per row.
+    """
     formatted_rows: List[List[str]] = []
     for row in rows:
         formatted_row = []
@@ -363,6 +402,15 @@ def _format_rows_for_repr(
 
 
 def _truncate_to_cell_width(value: str, max_width: int) -> str:
+    """Truncate a single cell to the configured max width.
+
+    Args:
+        value: Cell text.
+        max_width: Maximum width.
+
+    Returns:
+        str: Truncated cell text.
+    """
     if max_width is None:
         return value
     if max_width <= 0:
@@ -379,6 +427,16 @@ def _repr_format_value(
     config: _DatasetReprConfig,
     depth: int = 0,
 ) -> str:
+    """Format a value for display, with type-specific truncation.
+
+    Args:
+        value: Value to format.
+        config: Repr configuration.
+        depth: Recursion depth.
+
+    Returns:
+        str: Formatted value.
+    """
     if depth >= _DATASET_REPR_PREVIEW_MAX_DEPTH:
         return _DATASET_REPR_ELLIPSIS
 
@@ -404,6 +462,15 @@ def _repr_format_value(
 
 
 def _truncate_text_value(value: str, limit: int) -> str:
+    """Truncate a string value to a maximum length.
+
+    Args:
+        value: String value.
+        limit: Maximum length.
+
+    Returns:
+        str: Truncated string.
+    """
     if limit is None:
         return value
     if limit < 0:
@@ -416,6 +483,15 @@ def _truncate_text_value(value: str, limit: int) -> str:
 
 
 def _format_binary_value(value: bytes, config: _DatasetReprConfig) -> str:
+    """Format bytes/bytearray values with truncation.
+
+    Args:
+        value: Bytes value.
+        config: Repr configuration.
+
+    Returns:
+        str: Formatted bytes string.
+    """
     try:
         decoded = value.decode()
         return _truncate_text_value(decoded, config.max_bytes_length)
@@ -428,6 +504,16 @@ def _format_sequence_value(
     config: _DatasetReprConfig,
     depth: int,
 ) -> str:
+    """Format a sequence (list/tuple/set/frozenset) for repr.
+
+    Args:
+        value: Sequence to format.
+        config: Repr configuration.
+        depth: Recursion depth.
+
+    Returns:
+        str: Formatted sequence string.
+    """
     limit = config.max_collection_items
     preview, truncated = _preview_iterable(value, limit)
     rendered = [_repr_format_value(item, config, depth + 1) for item in preview]
@@ -461,6 +547,16 @@ def _format_mapping_value(
     config: _DatasetReprConfig,
     depth: int,
 ) -> str:
+    """Format a mapping (dict-like) for repr.
+
+    Args:
+        mapping: Mapping to format.
+        config: Repr configuration.
+        depth: Recursion depth.
+
+    Returns:
+        str: Formatted mapping string.
+    """
     limit = config.max_collection_items
     preview_items, truncated = _preview_iterable(mapping.items(), limit)
     rendered = []
@@ -480,6 +576,16 @@ def _format_ndarray_value(
     config: _DatasetReprConfig,
     depth: int,
 ) -> str:
+    """Format an ndarray with shape/dtype and a truncated preview.
+
+    Args:
+        array: Numpy array.
+        config: Repr configuration.
+        depth: Recursion depth.
+
+    Returns:
+        str: Formatted array string.
+    """
     max_elements = config.max_tensor_elements
     if max_elements is None or max_elements < 0:
         max_elements = array.size
@@ -493,6 +599,15 @@ def _format_ndarray_value(
 
 
 def _preview_iterable(values: Iterable[Any], limit: int) -> Tuple[List[Any], bool]:
+    """Return a limited preview of an iterable and whether it was truncated.
+
+    Args:
+        values: Iterable to preview.
+        limit: Max number of items.
+
+    Returns:
+        Tuple[List[Any], bool]: Preview items and truncation flag.
+    """
     iterator = iter(values)
     if limit is None or limit < 0:
         return list(iterator), False
@@ -518,6 +633,17 @@ def _compute_column_widths(
     separator_row: List[str],
     data_rows: List[List[str]],
 ) -> List[int]:
+    """Compute per-column widths for table rendering.
+
+    Args:
+        headers: Column headers.
+        dtype_headers: Dtype row values.
+        separator_row: Separator row values.
+        data_rows: Data row values.
+
+    Returns:
+        List[int]: Column widths.
+    """
     column_widths: List[int] = []
     for idx in range(len(headers)):
         widths = [
@@ -538,6 +664,18 @@ def _render_table_lines(
     data_rows: List[List[str]],
     column_widths: List[int],
 ) -> List[str]:
+    """Render the full table (borders, headers, data) as lines.
+
+    Args:
+        headers: Column headers.
+        dtype_headers: Dtype row values.
+        separator_row: Separator row values.
+        data_rows: Data row values.
+        column_widths: Column widths.
+
+    Returns:
+        List[str]: Rendered table lines.
+    """
     lines: List[str] = []
     top = _render_border("╭", "┬", "╮", "─", column_widths)
     header_row = _render_row(headers, column_widths)
@@ -559,11 +697,32 @@ def _render_table_lines(
 def _render_border(
     left: str, middle: str, right: str, fill: str, column_widths: List[int]
 ) -> str:
+    """Render a table border line given column widths.
+
+    Args:
+        left: Left border char.
+        middle: Middle separator char.
+        right: Right border char.
+        fill: Horizontal fill char.
+        column_widths: Column widths.
+
+    Returns:
+        str: Rendered border line.
+    """
     segments = [fill * (width + 2) for width in column_widths]
     return f"{left}{middle.join(segments)}{right}"
 
 
 def _render_row(values: List[str], column_widths: List[int]) -> str:
+    """Render a single table row with padding.
+
+    Args:
+        values: Cell values.
+        column_widths: Column widths.
+
+    Returns:
+        str: Rendered row line.
+    """
     cells = []
     for idx, value in enumerate(values):
         padded = value.ljust(column_widths[idx])

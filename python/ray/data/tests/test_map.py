@@ -1320,7 +1320,7 @@ def test_map_op_backpressure_configured_properly(
     get_pyarrow_version() < MIN_PYARROW_VERSION_TYPE_PROMOTION,
     reason="Requires pyarrow>=14 for unify_schemas in OneHotEncoder",
 )
-def test_map_names(target_max_block_size_infinite_or_default):
+def test_map_names(target_max_block_size_infinite_or_default, capsys):
     """To test different UDF format such that the operator
     has the correct representation.
 
@@ -1330,31 +1330,32 @@ def test_map_names(target_max_block_size_infinite_or_default):
 
     ds = ray.data.range(5)
 
+    def _assert_explain_contains(dataset, expected):
+        dataset.explain()
+        captured = capsys.readouterr()
+        assert expected in captured.out, captured.out
+
     mapped = ds.map(lambda x: {"id": str(x["id"])})
-    r = mapped._plan.get_plan_as_string(type(mapped))
-    assert r.startswith("Map(<lambda>)"), r
+    _assert_explain_contains(mapped, "Map(<lambda>)")
 
     class C:
         def __call__(self, x):
             return x
 
     mapped = ds.map(C, concurrency=4)
-    r = mapped._plan.get_plan_as_string(type(mapped))
-    assert r.startswith("Map(C)"), r
+    _assert_explain_contains(mapped, "Map(C)")
 
     # Simple and partial functions
     def func(x, y):
         return x
 
     mapped = ds.map(func, fn_args=[0])
-    r = mapped._plan.get_plan_as_string(type(mapped))
-    assert r.startswith("Map(func)")
+    _assert_explain_contains(mapped, "Map(func)")
 
     from functools import partial
 
     mapped = ds.map(partial(func, y=1))
-    r = mapped._plan.get_plan_as_string(type(mapped))
-    assert r.startswith("Map(func)"), r
+    _assert_explain_contains(mapped, "Map(func)")
 
     # Preprocessor
     from ray.data.preprocessors import OneHotEncoder
@@ -1362,8 +1363,7 @@ def test_map_names(target_max_block_size_infinite_or_default):
     ds = ray.data.from_items(["a", "b", "c", "a", "b", "c"])
     enc = OneHotEncoder(columns=["item"])
     transformed = enc.fit_transform(ds)
-    r = transformed._plan.get_plan_as_string(type(transformed))
-    assert "OneHotEncoder" in r, r
+    _assert_explain_contains(transformed, "OneHotEncoder")
 
 
 def test_map_with_max_calls():

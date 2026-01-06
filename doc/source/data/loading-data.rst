@@ -394,10 +394,17 @@ Ray Data interoperates with libraries like pandas, NumPy, and Arrow.
             print(ds)
 
         .. testoutput::
-            :options: +ELLIPSIS
 
             shape: (3, 2)
-            ...
+            ╭────────┬────────╮
+            │ food   ┆ price  │
+            │ ---    ┆ ---    │
+            │ string ┆ double │
+            ╞════════╪════════╡
+            │ spam   ┆ 9.34   │
+            │ ham    ┆ 5.37   │
+            │ eggs   ┆ 0.94   │
+            ╰────────┴────────╯
             (Showing 3 of 3 rows)
 
         You can also create a :class:`~ray.data.dataset.Dataset` from a list of regular
@@ -412,10 +419,19 @@ Ray Data interoperates with libraries like pandas, NumPy, and Arrow.
             print(ds)
 
         .. testoutput::
-            :options: +ELLIPSIS
 
             shape: (5, 1)
-            ...
+            ╭───────╮
+            │ item  │
+            │ ---   │
+            │ int64 │
+            ╞═══════╡
+            │ 1     │
+            │ 2     │
+            │ 3     │
+            │ 4     │
+            │ 5     │
+            ╰───────╯
             (Showing 5 of 5 rows)
 
     .. tab-item:: NumPy
@@ -435,10 +451,17 @@ Ray Data interoperates with libraries like pandas, NumPy, and Arrow.
             print(ds)
 
         .. testoutput::
-            :options: +ELLIPSIS
 
             shape: (3, 1)
-            ...
+            ╭──────────────────────────────────────────╮
+            │ data                                     │
+            │ ---                                      │
+            │ ArrowTensorTypeV2(shape=(2, 2), dtype=d… │
+            ╞══════════════════════════════════════════╡
+            │ array(shape=(2, 2), dtype=float64, data… │
+            │ array(shape=(2, 2), dtype=float64, data… │
+            │ array(shape=(2, 2), dtype=float64, data… │
+            ╰──────────────────────────────────────────╯
             (Showing 3 of 3 rows)
 
     .. tab-item:: pandas
@@ -460,10 +483,17 @@ Ray Data interoperates with libraries like pandas, NumPy, and Arrow.
             print(ds)
 
         .. testoutput::
-            :options: +ELLIPSIS
 
             shape: (3, 2)
-            ...
+            ╭────────┬────────╮
+            │ food   ┆ price  │
+            │ ---    ┆ ---    │
+            │ string ┆ double │
+            ╞════════╪════════╡
+            │ spam   ┆ 9.34   │
+            │ ham    ┆ 5.37   │
+            │ eggs   ┆ 0.94   │
+            ╰────────┴────────╯
             (Showing 3 of 3 rows)
 
     .. tab-item:: PyArrow

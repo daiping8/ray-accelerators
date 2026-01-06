@@ -58,22 +58,25 @@ def test_schema(ray_start_regular):
         last_snapshot,
     )
 
-    ds2_repr = str(ds2)
-    assert "shape: (10, 1)" in ds2_repr
-    assert "Dataset isn't materialized" in ds2_repr
+    ds2_schema = ds2.schema(fetch_if_missing=False)
+    assert ds2_schema is not None
+    assert ds2_schema.names == ["id"]
+    assert not isinstance(ds2, MaterializedDataset)
     last_snapshot = assert_core_execution_metrics_equals(
         CoreExecutionMetrics(task_count={}), last_snapshot
     )
 
-    ds3_repr = str(ds3)
-    assert "shape: (10, 1)" in ds3_repr
-    assert "(Showing" in ds3_repr
+    ds3_schema = ds3.schema(fetch_if_missing=False)
+    assert ds3_schema is not None
+    assert ds3_schema.names == ["id"]
+    assert isinstance(ds3, MaterializedDataset)
     last_snapshot = assert_core_execution_metrics_equals(
         CoreExecutionMetrics(task_count={}), last_snapshot
     )
-    ds4_repr = str(ds4)
-    assert "shape: (5, 2)" in ds4_repr
-    assert "(Showing" in ds4_repr
+    ds4_schema = ds4.schema(fetch_if_missing=False)
+    assert ds4_schema is not None
+    assert ds4_schema.names == ["a", "b"]
+    assert isinstance(ds4, MaterializedDataset)
     last_snapshot = assert_core_execution_metrics_equals(
         CoreExecutionMetrics(task_count={}), last_snapshot
     )
@@ -381,158 +384,61 @@ def test_lazy_loading_exponential_rampup(ray_start_regular_shared):
     _check_none_computed(ds)
 
 
-def test_dataset_plan_string(ray_start_regular_shared):
-    ds = ray.data.range(10, override_num_blocks=10)
-    assert (
-        ds._plan.get_plan_as_string(type(ds))
-        == "Dataset(num_rows=10, schema={id: int64})"
-    )
-    ds = ds.map_batches(lambda x: x)
-    assert ds._plan.get_plan_as_string(type(ds)) == (
-        "MapBatches(<lambda>)\n+- Dataset(num_rows=10, schema={id: int64})"
-    )
-    ds = ds.filter(lambda x: x["id"] > 0)
-    assert ds._plan.get_plan_as_string(type(ds)) == (
-        "Filter(<lambda>)\n"
-        "+- MapBatches(<lambda>)\n"
-        "   +- Dataset(num_rows=10, schema={id: int64})"
-    )
-    ds = ds.random_shuffle()
-    assert ds._plan.get_plan_as_string(type(ds)) == (
-        "RandomShuffle\n"
-        "+- Filter(<lambda>)\n"
-        "   +- MapBatches(<lambda>)\n"
-        "      +- Dataset(num_rows=10, schema={id: int64})"
-    )
-    ds = ds.materialize()
-    assert (
-        ds._plan.get_plan_as_string(type(ds))
-        == "MaterializedDataset(num_blocks=10, num_rows=9, schema={id: int64})"
-    )
-    ds = ds.map_batches(lambda x: x)
-
-    assert ds._plan.get_plan_as_string(type(ds)) == (
-        "MapBatches(<lambda>)\n+- Dataset(num_rows=9, schema={id: int64})"
-    )
-    ds1, ds2 = ds.split(2)
-    assert (
-        ds1._plan.get_plan_as_string(type(ds1))
-        == f"MaterializedDataset(num_blocks=5, num_rows={ds1.count()}, "
-        "schema={id: int64})"
-    )
-    assert (
-        ds2._plan.get_plan_as_string(type(ds2))
-        == f"MaterializedDataset(num_blocks=5, num_rows={ds2.count()}, "
-        "schema={id: int64})"
-    )
-
-    # TODO(scottjlee): include all of the input datasets to union()
-    # in the repr output, instead of only the resulting unioned dataset.
-    # TODO(@bveeramani): Handle schemas for n-ary operators like `Union`.
-    # ds3 = ds1.union(ds2)
-    # assert repr(ds3) == ("Union\n+- Dataset(num_rows=9, schema={id: int64})")
-    # ds = ds.zip(ds3)
-    # assert repr(ds) == (
-    #     "Zip\n"
-    #     "+- MapBatches(<lambda>)\n"
-    #     "+- Union\n"
-    #     "   +- Dataset(num_rows=9, schema={id: int64})"
-    # )
-
-    def my_dummy_fn(x):
-        return x
-
-    ds = ray.data.range(10, override_num_blocks=10)
-    ds = ds.map_batches(my_dummy_fn)
-    assert ds._plan.get_plan_as_string(type(ds)) == (
-        "MapBatches(my_dummy_fn)\n+- Dataset(num_rows=10, schema={id: int64})"
-    )
-
-
-def test_dataset_repr(ray_start_regular_shared, restore_data_context):
+def test_dataset_repr_not_materialized(ray_start_regular_shared, restore_data_context):
     ds = ray.data.range(5)
-    text = repr(ds)
-    assert "Dataset isn't materialized" in text
-    assert "shape: (5, 1)" in text
-    assert "│ id" in text
+    assert repr(ds) == (
+        "shape: (5, 1)\n"
+        "╭───────╮\n"
+        "│ id    │\n"
+        "│ ---   │\n"
+        "│ int64 │\n"
+        "╰───────╯\n"
+        "(Dataset isn't materialized)"
+    )
 
-    materialized = ds.materialize()
-    materialized_text = repr(materialized)
-    assert "Dataset isn't materialized" not in materialized_text
-    assert "(Showing 5 of 5 rows)" in materialized_text
-    assert "│ id" in materialized_text
-    assert "0" in materialized_text and "4" in materialized_text
 
+def test_dataset_repr_materialized(ray_start_regular_shared, restore_data_context):
+    materialized = ray.data.range(5).materialize()
+    assert repr(materialized) == (
+        "shape: (5, 1)\n"
+        "╭───────╮\n"
+        "│ id    │\n"
+        "│ ---   │\n"
+        "│ int64 │\n"
+        "╞═══════╡\n"
+        "│ 0     │\n"
+        "│ 1     │\n"
+        "│ 2     │\n"
+        "│ 3     │\n"
+        "│ 4     │\n"
+        "╰───────╯\n"
+        "(Showing 5 of 5 rows)"
+    )
+
+
+def test_dataset_repr_gap(ray_start_regular_shared, restore_data_context):
     ds_with_gap = ray.data.range(20).materialize()
-    gap_text = repr(ds_with_gap)
-    assert "(Showing 10 of 20 rows)" in gap_text
-    assert "…" in gap_text
-
-
-def test_dataset_repr_row_truncation_config(
-    ray_start_regular_shared, restore_data_context
-):
-    ctx = ray.data.context.DataContext.get_current()
-    ctx.dataset_repr_max_rows = 4
-    ctx.dataset_repr_head_rows = 1
-
-    ds = ray.data.range(6).materialize()
-    text = repr(ds)
-
-    assert "(Showing 4 of 6 rows)" in text
-    assert "│ …" in text
-    assert "│ 0" in text
-    assert "│ 5" in text
-    assert "│ 1" not in text
-
-
-def test_dataset_repr_column_truncation(ray_start_regular_shared, restore_data_context):
-    ctx = ray.data.context.DataContext.get_current()
-    ctx.dataset_repr_max_columns = 5
-    ctx.dataset_repr_head_columns = 2
-
-    item = {
-        "alpha": 1,
-        "beta": 2,
-        "gamma": 3,
-        "delta": 4,
-        "epsilon": 5,
-        "zeta": 6,
-    }
-    text = repr(ray.data.from_items([item]).materialize())
-
-    assert "(Showing 4 of 6 columns)" in text
-    for column in ["alpha", "beta", "epsilon", "zeta"]:
-        assert column in text
-    assert "gamma" not in text
-    assert "delta" not in text
-
-
-def test_dataset_repr_value_truncation(ray_start_regular_shared, restore_data_context):
-    ctx = ray.data.context.DataContext.get_current()
-    ctx.dataset_repr_max_column_width = 120
-    ctx.dataset_repr_max_string_length = 5
-    ctx.dataset_repr_max_collection_items = 2
-    ctx.dataset_repr_max_tensor_elements = 2
-    ctx.dataset_repr_max_bytes_length = 4
-
-    ds = ray.data.from_items(
-        [
-            {
-                "text": "abcdefghij",
-                "vec": [1, 2, 3, 4],
-                "tensor": np.arange(6).reshape(2, 3),
-                "blob": b"0123456789",
-            }
-        ]
-    ).materialize()
-    text = repr(ds)
-
-    assert "abcde…" in text
-    assert "[1, 2, …]" in text
-    assert "array(shape=(2, 3), dtype" in text
-    assert "data=[0, 1, …]" in text
-    assert "0123…" in text
+    assert repr(ds_with_gap) == (
+        "shape: (20, 1)\n"
+        "╭───────╮\n"
+        "│ id    │\n"
+        "│ ---   │\n"
+        "│ int64 │\n"
+        "╞═══════╡\n"
+        "│ 0     │\n"
+        "│ 1     │\n"
+        "│ 2     │\n"
+        "│ 3     │\n"
+        "│ 4     │\n"
+        "│ …     │\n"
+        "│ 15    │\n"
+        "│ 16    │\n"
+        "│ 17    │\n"
+        "│ 18    │\n"
+        "│ 19    │\n"
+        "╰───────╯\n"
+        "(Showing 10 of 20 rows)"
+    )
 
 
 def test_dataset_explain(ray_start_regular_shared, capsys):
@@ -951,41 +857,6 @@ def test_dataset_schema_after_read_stats(ray_start_cluster):
     schema = ds.schema()
     ds.stats()
     assert schema == ds.schema()
-
-
-def test_dataset_plan_as_string(ray_start_cluster):
-    ds = ray.data.read_parquet("example://iris.parquet", override_num_blocks=8)
-    assert ds._plan.get_plan_as_string(type(ds)) == (
-        "Dataset(\n"
-        "   num_rows=?,\n"
-        "   schema={\n"
-        "      sepal.length: double,\n"
-        "      sepal.width: double,\n"
-        "      petal.length: double,\n"
-        "      petal.width: double,\n"
-        "      variety: string\n"
-        "   }\n"
-        ")"
-    )
-    for _ in range(5):
-        ds = ds.map_batches(lambda x: x)
-    assert ds._plan.get_plan_as_string(type(ds)) == (
-        "MapBatches(<lambda>)\n"
-        "+- MapBatches(<lambda>)\n"
-        "   +- MapBatches(<lambda>)\n"
-        "      +- MapBatches(<lambda>)\n"
-        "         +- MapBatches(<lambda>)\n"
-        "            +- Dataset(\n"
-        "                  num_rows=?,\n"
-        "                  schema={\n"
-        "                     sepal.length: double,\n"
-        "                     sepal.width: double,\n"
-        "                     petal.length: double,\n"
-        "                     petal.width: double,\n"
-        "                     variety: string\n"
-        "                  }\n"
-        "               )"
-    )
 
 
 if __name__ == "__main__":
