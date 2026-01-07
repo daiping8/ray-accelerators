@@ -100,8 +100,7 @@ build_wheel_windows() {
   # Start a subshell to prevent PATH and cd from affecting our shell environment
   (
     if ! is_python_version "${pyversion}"; then
-      conda create -y -n "p${pyversion}" python="${pyfullversion}"
-      conda activate "p${pyversion}"
+      conda install -y -c conda-forge python="${pyfullversion}"
     fi
     if ! is_python_version "${pyversion}"; then
       echo "Expected pip for Python ${pyversion} but found Python $(get_python_version) with $(pip --version); exiting..." 1>&2
