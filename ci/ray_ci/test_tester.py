@@ -88,7 +88,7 @@ def test_get_container() -> None:
         assert isinstance(container, LinuxTesterContainer)
         assert container.docker_tag == "corebuild"
         assert container.shard_count == 6
-        assert container.shard_ids == [2, 3]
+        assert container.shard_ids == [1, 4]
 
         container = _get_container(
             team="serve",
@@ -100,6 +100,37 @@ def test_get_container() -> None:
             gpus=0,
         )
         assert isinstance(container, WindowsTesterContainer)
+
+
+def test_shard_assignment_round_robin() -> None:
+    with mock.patch(
+        "ci.ray_ci.linux_tester_container.LinuxTesterContainer.install_ray",
+        return_value=None,
+    ):
+        # Test that shards are assigned in round-robin fashion
+        container = _get_container(
+            team="core",
+            operating_system="linux",
+            workers=8,
+            worker_id=0,
+            parallelism_per_worker=3,
+            network=None,
+            gpus=0,
+            tmp_filesystem=None,
+        )
+        assert container.shard_ids == [0, 8, 16]
+
+        container = _get_container(
+            team="core",
+            operating_system="linux",
+            workers=8,
+            worker_id=7,
+            parallelism_per_worker=3,
+            network=None,
+            gpus=0,
+            tmp_filesystem=None,
+        )
+        assert container.shard_ids == [7, 15, 23]
 
 
 def test_get_empty_test_targets() -> None:
