@@ -251,6 +251,7 @@ You can also use NIXL to retrieve the result from references created by :func:`r
    :start-after: __nixl_put__and_get_start__
    :end-before: __nixl_put__and_get_end__
 
+
 Summary
 -------
 
@@ -314,6 +315,47 @@ Error handling
    * Transport errors due to tensor device / transport mismatches, e.g., a CPU tensor when using NCCL
    * Ray RDT object fetch timeouts (can be overridden by setting the ``RAY_rdt_fetch_fail_timeout_milliseconds`` environment variable)
    * Any unexpected system bugs
+
+
+Advanced: Registering a new tensor transport
+--------------------------------------------
+
+Ray allows users to register new tensor transports for use in RDT at runtime.
+To implement a new tensor transport, implement the abstract interface :class:`ray.experimental.TensorTransportManager <ray.experimental.TensorTransportManager>`
+defined in `tensor_transport_manager.py <https://github.com/ray-project/ray/blob/master/python/ray/experimental/gpu_object_manager/tensor_transport_manager.py>`__.
+Then call `register_tensor_transport <ray.experimental.register_tensor_transport>` with the transport name, supported devices for the transport, and the class that implements `TensorTransportManager`.
+from the process where you submit the actor tasks that will use the tensor transport.
+Then, call `register_tensor_transport_on_actors <ray.experimental.register_tensor_transport_on_actors>` with the transport name and the actors that will use the tensor transport (the source and destination actors).
+See this example `test file <https://github.com/ray-project/ray/blob/master/python/ray/tests/gpu_objects/test_gpu_objects_gloo.py>`__  for a full working custom transport example.
+
+Note that if the actor restarts, you need to register the transport again on the actor through `register_tensor_transport_on_actors`.
+
+.. code-block:: python
+
+   import sys
+   import ray
+   from ray.experimental import (
+      register_tensor_transport,
+      register_tensor_transport_on_actors,
+      TensorTransportManager,
+      TensorTransportMetadata,
+      CommunicatorMetadata,
+   )
+
+   @dataclass
+   class CustomTransportMetadata(TensorTransportMetadata):
+      pass
+
+   @dataclass
+   class CustomCommunicatorMetadata(CommunicatorMetadata):
+      pass
+
+   class CustomTransport(TensorTransportManager):
+      ...
+
+
+   register_tensor_transport("CUSTOM", ["cuda", "cpu"], CustomTransport)
+   register_tensor_transport_on_actors("CUSTOM", [actor1, actor2])
 
 
 Advanced: RDT Internals
