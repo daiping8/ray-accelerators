@@ -84,13 +84,23 @@ build_wheel_windows() {
 
   local pyversion="${BUILD_ONE_PYTHON_ONLY}"
 
+  if [[ "${pyversion}" == "3.10" ]]; then
+    local pyfullversion="3.10.19"
+  elif [[ "${pyversion}" == "3.11" ]]; then
+    local pyfullversion="3.11.14"
+  elif [[ "${pyversion}" == "3.12" ]]; then
+    local pyfullversion="3.12.12"
+  else
+    local pyfullversion="${pyversion}"
+  fi
+
   git clean -q -f -f -x -d -e "${local_dir}" -e python/ray/dashboard/client
   git checkout -q -f -- .
 
   # Start a subshell to prevent PATH and cd from affecting our shell environment
   (
     if ! is_python_version "${pyversion}"; then
-      conda install -y conda=24.1.2 python="${pyversion}"
+      conda install -y -c conda-forge python="${pyfullversion}"
     fi
     if ! is_python_version "${pyversion}"; then
       echo "Expected pip for Python ${pyversion} but found Python $(get_python_version) with $(pip --version); exiting..." 1>&2
