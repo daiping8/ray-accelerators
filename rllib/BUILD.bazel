@@ -87,12 +87,29 @@ py_library(
 )
 
 # --------------------------------------------------------------------
-# Algorithms learning regression tests.
+# Algorithms learning regression tests (rllib/examples/algorithm/[algo-name]).
 #
 # Tag: learning_tests
 #
-# This will test python/yaml config files
-# inside rllib/examples/algorithms/[algo-name] for actual learning success.
+# These tests check that the algorithm achieves above random performance within a relatively short period of time,
+#   not that the algorithm reaches the optimal policy.
+#
+# For single to multi-learner tests, the expected output should change,
+#   either reducing the maximum iterations or samples, or increasing the max return
+#   to ensure that the multi-learner is achieving something that the single shouldn’t be able to normally achieve.
+#
+# Compute Config
+#   - local (CPU) = 7 CPUs, 0 GPU: 5 Env Runners, 0 Learners on CPU, 2 Aggregator Actors per Learner on CPU
+#   - single (CPU) = 8 CPUs, 0 GPU: 5 Env Runner, 1 Learners on CPU, 2 Aggregator Actors per Learner on CPU
+#   - single (GPU) = 8 CPUs, 1 GPU: 5 Env Runner, 1 Learners on GPU, 2 Aggregator Actors per Learner on CPU
+#   - multi (GPU) = 16 CPUs, 2 GPUs: 10 Env Runners, 2 Learners on GPU, 2 Aggregator Actors per Learner on CPU (4 total CPUs)
+#
+# Legend
+#   - SA = Single Agent Environment
+#   - MA = Multi Agent Environment
+#   - D = Discrete actions
+#   - C = Continuous actions
+#   - LSTM = recurrent policy through lstms
 # --------------------------------------------------------------------
 
 # APPO
@@ -539,175 +556,88 @@ py_test(
     ],
 )
 
-# DQN
-# CartPole
+# | DQN (8 total tests)              |         |                Number of Learners (Device)                 |
+# | Environment                      | Success | Local (CPU) | Single (CPU)    | Single (GPU) | Multi (GPU) |
+# |----------------------------------|---------|-------------|-----------------|--------------|-------------|
+# | (SA/D) Cartpole                  | 200     | ✅          | ❌              | ❌          | ❌          |
+# | (SA/D/LSTM) Stateless Cartpole   | 150     | ❌          | ✅              | ❌          | ❌          |
+# | (MA/D) TicTacToe                 | -0.2    | ❌          | ❌              | ✅          | ❌          |
+# | (SA/D) Atari (Breakout)          | 5       | ❌          | ❌              | ❌          | ✅          |
+
 py_test(
-    name = "learning_tests_cartpole_dqn",
+    name = "learning_test_dqn_cartpole_local",
     size = "large",
     srcs = ["examples/algorithms/dqn/cartpole_dqn.py"],
     args = [
         "--as-test",
+        "--num-cpus=7",
+        "--num-env-runners=5",
+        "--num-learners=0",
+        "--stop-reward=200",
     ],
     main = "examples/algorithms/dqn/cartpole_dqn.py",
     tags = [
-        "exclusive",
         "learning_tests",
-        "learning_tests_discrete",
-        "learning_tests_pytorch_use_all_core",
         "team:rllib",
-        "torch_only",
     ],
 )
 
 py_test(
-    name = "learning_tests_cartpole_dqn_gpu",
+    name = "learning_test_dqn_stateless_cartpole_single_cpu",
     size = "large",
-    srcs = ["examples/algorithms/dqn/cartpole_dqn.py"],
+    srcs = ["examples/algorithms/dqn/stateless_cartpole_dqn_with_lstm.py"],
     args = [
         "--as-test",
+        "--num-cpus=8",
+        "--num-env-runners=5",
         "--num-learners=1",
-        "--num-gpus-per-learner=1",
+        "--stop-reward=150",
     ],
-    main = "examples/algorithms/dqn/cartpole_dqn.py",
+    main = "examples/algorithms/dqn/stateless_cartpole_dqn_with_lstm.py",
     tags = [
-        "exclusive",
+        "learning_tests",
+        "team:rllib",
+    ],
+)
+
+py_test(
+    name = "learning_test_dqn_tictactoe_single_cpu",
+    size = "large",
+    srcs = ["examples/algorithms/dqn/tictactoe_dqn.py"],
+    args = [
+        "--as-test",
+        "--num-cpus=8",
+        "--num-env-runners=5",
+        "--num-learners=1",
+        "--stop-reward=-2",
+    ],
+    main = "examples/algorithms/dqn/tictactoe_dqn.py",
+    tags = [
         "gpu",
         "learning_tests",
-        "learning_tests_discrete",
-        "learning_tests_pytorch_use_all_core",
         "team:rllib",
-        "torch_only",
     ],
 )
 
 py_test(
-    name = "learning_tests_cartpole_dqn_multi_cpu",
+    name = "learning_test_dqn_atari_multi_gpu",
     size = "large",
-    srcs = ["examples/algorithms/dqn/cartpole_dqn.py"],
+    srcs = ["examples/algorithms/dqn/atari_rainbow.py"],
     args = [
         "--as-test",
-        "--num-learners=2",
-    ],
-    main = "examples/algorithms/dqn/cartpole_dqn.py",
-    tags = [
-        "exclusive",
-        "learning_tests",
-        "learning_tests_discrete",
-        "learning_tests_pytorch_use_all_core",
-        "team:rllib",
-        "torch_only",
-    ],
-)
-
-py_test(
-    name = "learning_tests_cartpole_dqn_multi_gpu",
-    size = "large",
-    srcs = ["examples/algorithms/dqn/cartpole_dqn.py"],
-    args = [
-        "--as-test",
+        "--num-cpus=7",
+        "--num-env-runners=5",
         "--num-learners=2",
         "--num-gpus-per-learner=1",
+        "--env=ale_py:ALE/Breakout-v5",
+        "--stop-iters=50",
+        "--stop-reward=5.0",
     ],
-    main = "examples/algorithms/dqn/cartpole_dqn.py",
+    main = "examples/algorithms/dqn/atari_rainbow.py",
     tags = [
-        "exclusive",
         "learning_tests",
-        "learning_tests_discrete",
-        "learning_tests_pytorch_use_all_core",
         "multi_gpu",
         "team:rllib",
-        "torch_only",
-        # Disabled: https://github.com/ray-project/ray/issues/47216
-        "manual",
-    ],
-)
-
-# MultiAgentCartPole
-py_test(
-    name = "learning_tests_multi_agent_cartpole_dqn",
-    size = "large",
-    srcs = ["examples/algorithms/dqn/multi_agent_cartpole_dqn.py"],
-    args = [
-        "--as-test",
-        "--num-agents=2",
-        "--num-cpus=4",
-    ],
-    main = "examples/algorithms/dqn/multi_agent_cartpole_dqn.py",
-    tags = [
-        "exclusive",
-        "learning_tests",
-        "learning_tests_discrete",
-        "learning_tests_pytorch_use_all_core",
-        "team:rllib",
-        "torch_only",
-    ],
-)
-
-py_test(
-    name = "learning_tests_multi_agent_cartpole_dqn_gpu",
-    size = "large",
-    srcs = ["examples/algorithms/dqn/multi_agent_cartpole_dqn.py"],
-    args = [
-        "--as-test",
-        "--num-agents=2",
-        "--num-cpus=4",
-        "--num-learners=1",
-        "--num-gpus-per-learner=1",
-    ],
-    main = "examples/algorithms/dqn/multi_agent_cartpole_dqn.py",
-    tags = [
-        "exclusive",
-        "gpu",
-        "learning_tests",
-        "learning_tests_discrete",
-        "learning_tests_pytorch_use_all_core",
-        "team:rllib",
-        "torch_only",
-    ],
-)
-
-py_test(
-    name = "learning_tests_multi_agent_cartpole_dqn_multi_cpu",
-    size = "large",
-    srcs = ["examples/algorithms/dqn/multi_agent_cartpole_dqn.py"],
-    args = [
-        "--as-test",
-        "--num-agents=2",
-        "--num-cpus=5",
-        "--num-learners=2",
-    ],
-    main = "examples/algorithms/dqn/multi_agent_cartpole_dqn.py",
-    tags = [
-        "exclusive",
-        "learning_tests",
-        "learning_tests_discrete",
-        "learning_tests_pytorch_use_all_core",
-        "team:rllib",
-        "torch_only",
-    ],
-)
-
-py_test(
-    name = "learning_tests_multi_agent_cartpole_dqn_multi_gpu",
-    size = "large",
-    timeout = "eternal",
-    srcs = ["examples/algorithms/dqn/multi_agent_cartpole_dqn.py"],
-    args = [
-        "--as-test",
-        "--num-agents=2",
-        "--num-cpus=4",
-        "--num-learners=2",
-        "--num-gpus-per-learner=1",
-    ],
-    main = "examples/algorithms/dqn/multi_agent_cartpole_dqn.py",
-    tags = [
-        "exclusive",
-        "learning_tests",
-        "learning_tests_discrete",
-        "learning_tests_pytorch_use_all_core",
-        "multi_gpu",
-        "team:rllib",
-        "torch_only",
     ],
 )
 
