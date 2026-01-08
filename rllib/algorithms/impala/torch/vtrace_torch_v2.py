@@ -1,4 +1,4 @@
-from typing import List, Union
+from typing import List, Tuple, Union
 
 from ray.rllib.utils.framework import try_import_torch
 
@@ -70,17 +70,16 @@ def make_time_major(
     return tensor
 
 
-def vtrace_torch(
-    *,
+def _vtrace_torch_impl(
     target_action_log_probs: "torch.Tensor",
     behaviour_action_log_probs: "torch.Tensor",
     discounts: "torch.Tensor",
     rewards: "torch.Tensor",
     values: "torch.Tensor",
     bootstrap_values: "torch.Tensor",
-    clip_rho_threshold: Union[float, "torch.Tensor"] = 1.0,
-    clip_pg_rho_threshold: Union[float, "torch.Tensor"] = 1.0,
-):
+    clip_rho_threshold: float = 1.0,
+    clip_pg_rho_threshold: float = 1.0,
+) -> Tuple["torch.Tensor", "torch.Tensor"]:
     r"""V-trace for softmax policies implemented with torch.
 
     Calculates V-trace actor critic targets for softmax polices as described in
@@ -124,46 +123,72 @@ def vtrace_torch(
             on rho_s in \rho_s \delta log \pi(a|x) (r + \gamma v_{s+1} - V(x_s)).
     """
     log_rhos = target_action_log_probs - behaviour_action_log_probs
-
     rhos = torch.exp(log_rhos)
-    if clip_rho_threshold is not None:
-        clipped_rhos = torch.clamp(rhos, max=clip_rho_threshold)
-    else:
-        clipped_rhos = rhos
 
+    clipped_rhos = torch.clamp(rhos, max=clip_rho_threshold)
     cs = torch.clamp(rhos, max=1.0)
-    # Append bootstrapped value to get [v1, ..., v_t+1]
-    values_t_plus_1 = torch.cat(
-        [values[1:], torch.unsqueeze(bootstrap_values, 0)], axis=0
+
+    # Shifted values: V(s_{t+1})
+    values_t_plus_1 = torch.empty_like(values)
+    values_t_plus_1[:-1] = values[1:]
+    values_t_plus_1[-1] = bootstrap_values
+
+    # TD errors: δ_t = r_t + γ·V(s_{t+1}) - V(s_t)  [computed once]
+    td_errors = rewards + discounts * values_t_plus_1 - values
+
+    # Weighted TD errors for V-trace: ρ̄_t · δ_t
+    deltas = clipped_rhos * td_errors
+
+    # Backward pass: compute (v_s - V(s)) via dynamic programming
+    T, B = deltas.shape
+    vs_minus_v_xs = torch.empty_like(deltas)
+    running = torch.zeros(B, device=deltas.device, dtype=deltas.dtype)
+    dc = discounts * cs
+    for t in range(T - 1, -1, -1):
+        running = deltas[t] + dc[t] * running
+        vs_minus_v_xs[t] = running
+
+    # V-trace targets
+    vs = vs_minus_v_xs + values
+
+    # For PG advantages: ρ̄_pg · (r + γ·v_{s+1} - V(s))
+    # Rewrite as: ρ̄_pg · (td_errors + γ · (v_{s+1} - V(s_{t+1})))
+    # where (v_{s+1} - V(s_{t+1})) is just vs_minus_v_xs shifted
+    vs_minus_v_xs_shifted = torch.empty_like(vs_minus_v_xs)
+    vs_minus_v_xs_shifted[:-1] = vs_minus_v_xs[1:]
+    vs_minus_v_xs_shifted[-1] = 0.0  # At terminal: v_T = V(T) = bootstrap
+
+    clipped_pg_rhos = torch.clamp(rhos, max=clip_pg_rho_threshold)
+    pg_advantages = clipped_pg_rhos * (td_errors + discounts * vs_minus_v_xs_shifted)
+
+    return vs.detach(), pg_advantages.detach()
+
+
+# Pre-compile JIT version at module load
+_vtrace_torch_jit = torch.jit.script(_vtrace_torch_impl)
+
+
+def vtrace_torch(
+    target_action_log_probs: "torch.Tensor",
+    behaviour_action_log_probs: "torch.Tensor",
+    discounts: "torch.Tensor",
+    rewards: "torch.Tensor",
+    values: "torch.Tensor",
+    bootstrap_values: "torch.Tensor",
+    clip_rho_threshold: float = 1.0,
+    clip_pg_rho_threshold: float = 1.0,
+    *,
+    _use_jit: bool = True,  # or pull from RLlib config
+) -> Tuple["torch.Tensor", "torch.Tensor"]:
+    """Dispatch to JIT or eager based on configuration."""
+    fn = _vtrace_torch_jit if _use_jit else _vtrace_torch_impl
+    return fn(
+        target_action_log_probs,
+        behaviour_action_log_probs,
+        discounts,
+        rewards,
+        values,
+        bootstrap_values,
+        clip_rho_threshold,
+        clip_pg_rho_threshold,
     )
-
-    deltas = clipped_rhos * (rewards + discounts * values_t_plus_1 - values)
-
-    # Note: The original IMPALA code (and paper) suggested to perform the following
-    # v-trace for-loop on the CPU, due to its sequential nature. However, modern GPUs
-    # are quite optimized for these shorted for-loops, which is why it should be faster
-    # nowadays to leave these operations on the GPU to avoid the GPU<>CPU transfer
-    # penalty. This penalty can actually be quite massive on the LEarner actors, given
-    # all other code is already well optimized.
-    vs_minus_v_xs = [torch.zeros_like(bootstrap_values, device=deltas.device)]
-    for i in reversed(range(len(discounts))):
-        discount_t, c_t, delta_t = discounts[i], cs[i], deltas[i]
-        vs_minus_v_xs.append(delta_t + discount_t * c_t * vs_minus_v_xs[-1])
-    vs_minus_v_xs = torch.stack(vs_minus_v_xs[1:])
-
-    # Reverse the results back to original order.
-    vs_minus_v_xs = torch.flip(vs_minus_v_xs, dims=[0])
-
-    # Add V(x_s) to get v_s.
-    vs = torch.add(vs_minus_v_xs, values)
-
-    # Advantage for policy gradient.
-    vs_t_plus_1 = torch.cat([vs[1:], torch.unsqueeze(bootstrap_values, 0)], axis=0)
-    if clip_pg_rho_threshold is not None:
-        clipped_pg_rhos = torch.clamp(rhos, max=clip_pg_rho_threshold)
-    else:
-        clipped_pg_rhos = rhos
-    pg_advantages = clipped_pg_rhos * (rewards + discounts * vs_t_plus_1 - values)
-
-    # Make sure no gradients backpropagated through the returned values.
-    return torch.detach(vs), torch.detach(pg_advantages)
