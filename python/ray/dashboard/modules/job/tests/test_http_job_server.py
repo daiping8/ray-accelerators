@@ -24,6 +24,7 @@ from ray._private.runtime_env.packaging import (
 from ray._private.test_utils import (
     chdir,
     format_web_url,
+    get_auth_headers,
     wait_until_server_available,
 )
 from ray.dashboard.modules.dashboard_sdk import ClusterInfo, parse_cluster_info
@@ -46,7 +47,10 @@ DRIVER_SCRIPT_DIR = os.path.join(os.path.dirname(__file__), "subprocess_driver_s
 
 @pytest.fixture(scope="module")
 def headers():
-    return {"Connection": "keep-alive", "Authorization": "TOK:<MY_TOKEN>"}
+    headers = get_auth_headers({"Connection": "keep-alive"})
+    if not any(key.lower() == "authorization" for key in headers):
+        headers["Authorization"] = "TOK:<MY_TOKEN>"
+    return headers
 
 
 @pytest.fixture(scope="module")
@@ -645,13 +649,16 @@ def test_request_headers(job_sdk_client):
             "/api/jobs/",
             json_data={"entrypoint": "ls"},
         )
+        expected_headers = get_auth_headers({"Connection": "keep-alive"})
+        if not any(key.lower() == "authorization" for key in expected_headers):
+            expected_headers["Authorization"] = "TOK:<MY_TOKEN>"
         mock_request.assert_called_with(
             "POST",
             "http://127.0.0.1:8265/api/jobs/",
             cookies=None,
             data=None,
             json={"entrypoint": "ls"},
-            headers={"Connection": "keep-alive", "Authorization": "TOK:<MY_TOKEN>"},
+            headers=expected_headers,
             verify=True,
         )
 
@@ -757,16 +764,23 @@ async def test_get_upload_package(ray_start_context, tmp_path):
     package_file = tmp_path / package_name
     create_package(str(pkg_dir), package_file, include_gitignore=True)
 
-    resp = requests.get(url.format(protocol=protocol, package_name=package_name))
+    resp = requests.get(
+        url.format(protocol=protocol, package_name=package_name),
+        headers=get_auth_headers(),
+    )
     assert resp.status_code == 404
 
     resp = requests.put(
         url.format(protocol=protocol, package_name=package_name),
         data=package_file.read_bytes(),
+        headers=get_auth_headers(),
     )
     assert resp.status_code == 200
 
-    resp = requests.get(url.format(protocol=protocol, package_name=package_name))
+    resp = requests.get(
+        url.format(protocol=protocol, package_name=package_name),
+        headers=get_auth_headers(),
+    )
     assert resp.status_code == 200
 
     await download_and_unpack_package(package_uri, str(tmp_path), gcs_client)
