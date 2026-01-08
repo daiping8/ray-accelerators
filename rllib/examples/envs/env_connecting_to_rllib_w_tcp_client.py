@@ -60,14 +60,15 @@ From the dummy client (thread), you should see at the end:
 ConnectionError: Error receiving message from peer on socket ...
 ```
 """
+
 import threading
 
 import gymnasium as gym
 import numpy as np
 
 from ray.rllib.core.rl_module.default_model_config import DefaultModelConfig
-from ray.rllib.env.external.env_runner_server_for_external_inference import (
-    EnvRunnerServerForExternalInference,
+from ray.rllib.env.external.single_agent_env_runner_server_for_external_inference import (
+    SingleAgentEnvRunnerServerForExternalInference,
 )
 from ray.rllib.examples.envs.classes.utils.dummy_external_client import (
     _dummy_external_client,
@@ -128,7 +129,7 @@ if __name__ == "__main__":
         )
         .env_runners(
             # Point RLlib to the custom EnvRunner to be used here.
-            env_runner_cls=EnvRunnerServerForExternalInference,
+            env_runner_cls=SingleAgentEnvRunnerServerForExternalInference,
         )
         .training(
             num_epochs=10,
