@@ -38,6 +38,9 @@ HUAWEI_NPU_910B = "Ascend910B"
 HUAWEI_NPU_910B4 = "Ascend910B4"
 METAX_C500 = "MXC500"
 METAX_C550 = "MXC550"
+BIREN_104P = "Biren104P"
+BIREN_104S = "Biren104S"
+BIREN_106M = "Biren106M"
 
 # Use these instead of NVIDIA_A100 if you need a specific accelerator size. Note that
 # these labels are not auto-added to nodes, you'll have to add them manually in

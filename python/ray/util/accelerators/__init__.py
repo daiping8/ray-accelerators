@@ -30,6 +30,9 @@ from ray.util.accelerators.accelerators import (
     NVIDIA_TESLA_V100,
     AMD_INSTINCT_MI250x,
     AMD_INSTINCT_MI300x,
+    BIREN_104P,
+    BIREN_104S,
+    BIREN_106M,
 )
 
 __all__ = [
@@ -62,6 +65,9 @@ __all__ = [
     "GOOGLE_TPU_V5P",
     "GOOGLE_TPU_V5LITEPOD",
     "GOOGLE_TPU_V6E",
+    "BIREN_104P",
+    "BIREN_104S",
+    "BIREN_106M",
     "METAX_C500",
     "METAX_C550",
     # Deprecated
