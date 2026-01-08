@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 from ray.experimental.gpu_object_manager.collective_tensor_transport import (
     CollectiveTensorTransport,
 )
+from ray.experimental.gpu_object_manager.cuda_ipc_transport import CudaIpcTransport
 from ray.experimental.gpu_object_manager.nixl_tensor_transport import (
     NixlTensorTransport,
 )
@@ -20,12 +21,14 @@ transport_manager_classes: dict[str, TensorTransportManager] = {
     "NIXL": NixlTensorTransport,
     "GLOO": CollectiveTensorTransport,
     "NCCL": CollectiveTensorTransport,
+    "CUDA_IPC": CudaIpcTransport,
 }
 
 transport_devices = {
     "NIXL": ["cuda", "cpu"],
     "GLOO": ["cpu"],
     "NCCL": ["cuda"],
+    "CUDA_IPC": ["cuda"],
 }
 
 
