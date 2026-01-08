@@ -45,6 +45,23 @@ examples:
     frameworks:
       - xgboost
     link: ../train/examples/xgboost/distributed-xgboost-lightgbm
+  - title: LLM Batch Inference for text data
+    skill_level: beginner
+    frameworks:
+      - vLLM
+    use_cases:
+      - large language models
+      - generative ai
+    link: examples/llm_batch_inference_text/content/README
+  - title: Vision-language model batch inference with Ray Data
+    skill_level: beginner
+    frameworks:
+      - vLLM
+    use_cases:
+      - large language models
+      - generative ai
+      - computer vision
+    link: examples/llm_batch_inference_vision/content/README
   - title: Unstructured Data Ingestion and Processing
     skill_level: intermediate
     frameworks:

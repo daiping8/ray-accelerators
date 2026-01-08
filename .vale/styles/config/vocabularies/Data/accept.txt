@@ -28,10 +28,13 @@ PDFs
 Predibase('s)?
 [Pp]refetch
 [Pp]refetching
+[Pp]ostprocess
+[Pp]ostprocessor(s)?
 [Pp]reprocess
 [Pp]reprocessor(s)?
 process_file
 [Pp]ushdown
+[Rr]eformat(s)?
 queryable
 RGB
 runai
