@@ -155,6 +155,8 @@ class ReplicaSchedulingRequest:
     # These are optional: by default replicas do not have a placement group.
     placement_group_bundles: Optional[List[Dict[str, float]]] = None
     placement_group_strategy: Optional[str] = None
+    placement_group_bundle_label_selector: Optional[List[Dict[str, str]]] = None
+    placement_group_fallback_strategy: Optional[List[Dict[str, Any]]] = None
     max_replicas_per_node: Optional[int] = None
 
     @property
@@ -572,6 +574,7 @@ class DeploymentScheduler(ABC):
                         strategy=placement_group_strategy,
                         target_node_id=target_node_id,
                         name=scheduling_request.actor_options["name"],
+                        bundle_label_selector=scheduling_request.placement_group_bundle_label_selector,
                     )
                 )
             except Exception:
@@ -661,16 +664,14 @@ class DefaultDeploymentScheduler(DeploymentScheduler):
         Returns:
             The IDs of replicas to stop for each deployment.
         """
+        # Update pending replicas from upscales.
         for upscale in upscales.values():
             for scheduling_request in upscale:
                 replica_id = scheduling_request.replica_id
                 deployment_id = replica_id.deployment_id
                 self._pending_replicas[deployment_id][replica_id] = scheduling_request
 
-        non_strict_pack_pgs_exist = any(
-            d.is_non_strict_pack_pg() for d in self._deployments.values()
-        )
-        # Schedule replicas using compact strategy.
+        # Check for deprecated environment variable usage
         if RAY_SERVE_USE_COMPACT_SCHEDULING_STRATEGY:
             warnings.warn(
                 "The environment variable 'RAY_SERVE_USE_COMPACT_SCHEDULING_STRATEGY' "
@@ -679,39 +680,26 @@ class DefaultDeploymentScheduler(DeploymentScheduler):
                 DeprecationWarning,
                 stacklevel=2,
             )
-        if RAY_SERVE_USE_PACK_SCHEDULING_STRATEGY and not non_strict_pack_pgs_exist:
-            # Flatten dict of deployment replicas into all replicas,
-            # then sort by decreasing resource size
-            all_scheduling_requests = sorted(
-                _flatten(self._pending_replicas).values(),
-                key=lambda r: r.required_resources,
-                reverse=True,
-            )
 
-            # Schedule each replica
-            for scheduling_request in all_scheduling_requests:
-                target_node = self._find_best_available_node(
-                    scheduling_request.required_resources,
-                    self._get_available_resources_per_node(),
-                )
+        # Determine scheduling strategy
+        non_strict_pack_pgs_exist = any(
+            d.is_non_strict_pack_pg() for d in self._deployments.values()
+        )
+        use_pack_strategy = (
+            RAY_SERVE_USE_PACK_SCHEDULING_STRATEGY and not non_strict_pack_pgs_exist
+        )
 
-                self._schedule_replica(
-                    scheduling_request,
-                    default_scheduling_strategy="DEFAULT",
-                    target_node_id=target_node,
-                )
-
+        if use_pack_strategy:
+            # This branch is only reached if each deployment either:
+            # 1. Use STRICT_PACK placement group strategy, or
+            # 2. Do not use placement groups at all.
+            # This ensures Serve's best-fit node selection is respected by Ray Core
+            # (since _soft_target_node_id only works with STRICT_PACK).
+            self._schedule_with_pack_strategy()
         else:
-            for pending_replicas in self._pending_replicas.values():
-                if not pending_replicas:
-                    continue
+            self._schedule_with_spread_strategy()
 
-                for scheduling_request in list(pending_replicas.values()):
-                    self._schedule_replica(
-                        scheduling_request=scheduling_request,
-                        default_scheduling_strategy="SPREAD",
-                    )
-
+        # Handle downscales
         deployment_to_replicas_to_stop = {}
         for downscale in downscales.values():
             deployment_to_replicas_to_stop[
@@ -721,6 +709,127 @@ class DefaultDeploymentScheduler(DeploymentScheduler):
             )
 
         return deployment_to_replicas_to_stop
+
+    def _schedule_with_pack_strategy(self):
+        """Tries to schedule pending replicas using PACK strategy."""
+        # Flatten dict of deployment replicas into all replicas,
+        # then sort by decreasing resource size
+        all_scheduling_requests = sorted(
+            _flatten(self._pending_replicas).values(),
+            key=lambda r: r.required_resources,
+            reverse=True,
+        )
+
+        # Fetch node labels for active nodes.
+        active_nodes = self._cluster_node_info_cache.get_active_node_ids()
+        all_node_labels = {
+            node_id: self._cluster_node_info_cache.get_node_labels(node_id)
+            for node_id in active_nodes
+        }
+
+        for scheduling_request in all_scheduling_requests:
+            self._process_single_request(scheduling_request, all_node_labels)
+
+    def _schedule_with_spread_strategy(self):
+        """Tries to schedule pending replicas using the SPREAD strategy."""
+        for pending_replicas in self._pending_replicas.values():
+            if not pending_replicas:
+                continue
+
+            for scheduling_request in list(pending_replicas.values()):
+                self._schedule_replica(
+                    scheduling_request=scheduling_request,
+                    default_scheduling_strategy="SPREAD",
+                )
+
+    def _process_single_request(
+        self,
+        scheduling_request: ReplicaSchedulingRequest,
+        all_node_labels: Dict[str, Dict[str, str]],
+    ):
+        """Attempts to schedule a single request on the best available node."""
+
+        strategies_to_try = self._get_strategies_to_try(scheduling_request)
+
+        target_node = None
+        for required_resources, required_labels in placement_candidates:
+            target_node = self._find_best_available_node(
+                res,
+                self._get_available_resources_per_node(),
+                required_labels_list=labels,
+                node_labels=all_node_labels,
+            )
+            if target_node:
+                break
+
+        self._schedule_replica(
+            scheduling_request,
+            default_scheduling_strategy="DEFAULT",
+            target_node_id=target_node,
+        )
+
+    def _get_strategies_to_try(
+        self, scheduling_request: ReplicaSchedulingRequest
+    ) -> List[Tuple[Resources, List[Dict[str, str]]]]:
+        """Returns a list of (resources, labels) tuples to attempt for scheduling."""
+
+        # Collect a list of required resources and labels to try to schedule to
+        # support replica compaction when fallback strategies are provided.
+        strategies_to_try = []
+        primary_labels = []
+        primary_bundles = scheduling_request.placement_group_bundles
+
+        if primary_bundles:
+            # PG: Use PG bundle_label_selector
+            if scheduling_request.placement_group_bundle_label_selector:
+                pg_strategy = scheduling_request.placement_group_strategy or "PACK"
+                if pg_strategy == "STRICT_PACK":
+                    # All bundle_label_selectors must be satisfied on same node.
+                    primary_labels = (
+                        scheduling_request.placement_group_bundle_label_selector
+                    )
+                else:
+                    # Only the first bundle (where the replica actor lives) must be satisfied.
+                    primary_labels = [
+                        scheduling_request.placement_group_bundle_label_selector[0]
+                    ]
+        else:
+            # Actor: Use Actor label selector
+            if "label_selector" in scheduling_request.actor_options:
+                primary_labels = [
+                    scheduling_request.actor_options["label_selector"] or {}
+                ]
+
+        strategies_to_try.append(
+            (scheduling_request.required_resources, primary_labels)
+        )
+
+        if scheduling_request.placement_group_fallback_strategy:
+            # Fallback strategy provided for placement group.
+            for fallback in scheduling_request.placement_group_fallback_strategy:
+                fallback_bundles = fallback.get("bundles")
+                if fallback_bundles is None:
+                    fallback_bundles = primary_bundles
+
+                if fallback_bundles is None:
+                    fallback_bundles = []
+
+                req_resources = sum(
+                    [Resources(b) for b in fallback_bundles], Resources()
+                )
+
+                fallback_labels = fallback.get("bundle_label_selector", [])
+                strategies_to_try.append((req_resources, fallback_labels))
+
+        elif scheduling_request.actor_options.get("fallback_strategy"):
+            # Fallback strategy provided for Ray Actor.
+            for fallback in scheduling_request.actor_options["fallback_strategy"]:
+                fallback_labels = [fallback.get("label_selector", {}) or {}]
+                strategies_to_try.append(
+                    (scheduling_request.required_resources, fallback_labels)
+                )
+
+        return strategies_to_try
 
     def _get_replicas_to_stop(
         self, deployment_id: DeploymentID, max_num_to_stop: int
@@ -789,10 +898,73 @@ class DefaultDeploymentScheduler(DeploymentScheduler):
 
         return replicas_to_stop
 
-    def _find_best_available_node(
+    def _filter_nodes_by_label_selector(
+        self,
+        available_nodes: Dict[str, Resources],
+        required_labels: Dict[str, str],
+        node_labels: Dict[str, Dict[str, str]],
+    ) -> Dict[str, Resources]:
+        """Filters available nodes based on label selector constraints.
+
+        Supports Ray's label syntax where values are strings:
+        - Equality: {"key": "value"}
+        - Not Equal: {"key": "!value"}
+        - In: {"key": "in(v1, v2, ...)"}
+        - Not In: {"key": "!in(v1, v2, ...)"}
+        """
+        filtered_nodes = {}
+        for node_id, resources in available_nodes.items():
+            labels = node_labels.get(node_id, {})
+            is_match = True
+
+            for key, req_val in required_labels.items():
+                node_val = labels.get(key)
+
+                # We only support string labels.
+                if not isinstance(req_val, str):
+                    is_match = False
+                    break
+
+                # !in operator
+                if req_val.startswith("!in(") and req_val.endswith(")"):
+                    content = req_val[4:-1]
+                    values = [v.strip() for v in content.split(",")]
+                    if node_val is not None and node_val in values:
+                        is_match = False
+                        break
+
+                # in operator
+                elif req_val.startswith("in(") and req_val.endswith(")"):
+                    content = req_val[3:-1]
+                    values = [v.strip() for v in content.split(",")]
+                    if node_val not in values:
+                        is_match = False
+                        break
+
+                # not equal operator
+                elif req_val.startswith("!"):
+                    target_val = req_val[1:]
+                    if node_val == target_val:
+                        is_match = False
+                        break
+
+                # equals operator
+                else:
+                    if node_val != req_val:
+                        is_match = False
+                        break
+
+            if is_match:
+                filtered_nodes[node_id] = resources
+
+        return filtered_nodes
+
+    def _find_best_fit_node_for_pack(
         self,
         required_resources: Resources,
         available_resources_per_node: Dict[str, Resources],
+        required_labels_list: Optional[List[Dict[str, str]]] = None,
+        node_labels: Optional[Dict[str, Dict[str, str]]] = None,
     ) -> Optional[str]:
         """Chooses best available node to schedule the required resources.
 
@@ -800,6 +972,15 @@ class DefaultDeploymentScheduler(DeploymentScheduler):
         available node, minimizing fragmentation. Prefers non-idle nodes
         over idle nodes.
         """
+
+        # Filter feasible nodes by provided label selectors if provided.
+        if required_labels_list and node_labels:
+            for required_labels in required_labels_list:
+                available_resources_per_node = self._filter_nodes_by_labels(
+                    available_resources_per_node, required_labels, node_labels
+                )
+                if not available_resources_per_node:
+                    return None
 
         node_to_running_replicas = self._get_node_to_running_replicas()
 
